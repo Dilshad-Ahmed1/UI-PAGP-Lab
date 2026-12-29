@@ -77,44 +77,52 @@
           <h2>Data path and MPI layout</h2>
           <p class="lede">Query processing, embedding, IVF search, context packing, and generation. Pipelining overlaps retrieval of one query with generation of another. The playground API does not use MPI; comparison mode still runs each setup’s in-process path on one GPU.</p>
         </div>
+      
         <article class="card">
           <h3>End-to-end request path</h3>
-          <div class="mermaid-box"><pre class="mermaid">
-flowchart LR
-  Q[User query] --> P[Arrival / coordinator]
-  P --> E[CPU MiniLM encode]
-  E --> F[FAISS IVF search]
-  F --> C[Prompt: numbered chunks]
-  C --> G[GPU Qwen generate]
-  G --> R[Response + timestamps]
-          </pre></div>
+          <div class="mermaid-box">
+            <div class="mermaid">
+      flowchart LR
+        Q["User query"] --> P["Arrival / coordinator"]
+        P --> E["CPU MiniLM encode"]
+        E --> F["FAISS IVF search"]
+        F --> C["Prompt: numbered chunks"]
+        C --> G["GPU Qwen generate"]
+        G --> R["Response + timestamps"]
+            </div>
+          </div>
         </article>
+      
         <div class="grid grid-2" style="margin-top:16px">
           <article class="card">
             <h3>S1 serial vs S2 overlap</h3>
             <div class="timeline" id="pipe-demo"></div>
             <p>S1 blocks on generation before the next search. S2 searches ahead into a ready queue while the GPU is busy.</p>
           </article>
+      
           <article class="card">
             <h3>MPI process isolation</h3>
-            <div class="mermaid-box"><pre class="mermaid">
-flowchart TB
-  subgraph s12 [S1 and S2 — mpirun -n 2]
-    r0[Rank 0 CPU: CUDA_VISIBLE_DEVICES empty]
-    r1[Rank 1 GPU 0]
-    r0 -->|TAG_WORK prompt| r1
-    r1 -->|TAG_RESULT timings| r0
-  end
-  subgraph s34 [S3 and S4 — mpirun -n 3]
-    c0[Rank 0 CPU search + schedule]
-    g1[Rank 1 GPU 0]
-    g2[Rank 2 GPU 1]
-    c0 --> g1
-    c0 --> g2
-  end
-            </pre></div>
+            <div class="mermaid-box">
+              <div class="mermaid">
+      flowchart TB
+        subgraph s12["S1 and S2 - mpirun -n 2"]
+          r0["Rank 0 CPU: CUDA_VISIBLE_DEVICES empty"]
+          r1["Rank 1 GPU 0"]
+          r0 -->|"TAG_WORK prompt"| r1
+          r1 -->|"TAG_RESULT timings"| r0
+        end
+        subgraph s34["S3 and S4 - mpirun -n 3"]
+          c0["Rank 0 CPU search + schedule"]
+          g1["Rank 1 GPU 0"]
+          g2["Rank 2 GPU 1"]
+          c0 --> g1
+          c0 --> g2
+        end
+              </div>
+            </div>
           </article>
         </div>
+      
         <article class="card" style="margin-top:16px">
           <h3>Bottlenecks</h3>
           <p>Profiled standalone search grows with <span class="mono">nprobe</span> (see Methodology). Generation of 16 tokens is typically several hundred milliseconds. When arrivals are faster than service, wait-before-search (S1) or wait-for-GPU (S2) dominates e2e. Heavy search repeats encode+search <span class="mono">queries_per_retrieval=6</span> as an explicit load knob.</p>

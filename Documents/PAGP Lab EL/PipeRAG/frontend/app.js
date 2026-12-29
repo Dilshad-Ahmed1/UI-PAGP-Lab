@@ -126,43 +126,72 @@
       <div class="metric-sub">${sub}</div></article>`;
   }
 
-  /* ---------- Architecture ---------- */
-  function renderArchitecture() {
-    $("pipe-demo").innerHTML = `
-      <div class="pipe-row"><div class="pipe-label">S1 Q1</div><div class="pipe-track">
-        <div class="pipe-seg" style="left:2%;width:18%;background:var(--s1)">S</div>
-        <div class="pipe-seg" style="left:20%;width:40%;background:var(--accent-2)">G</div>
-      </div></div>
-      <div class="pipe-row"><div class="pipe-label">S1 Q2</div><div class="pipe-track">
-        <div class="pipe-seg" style="left:60%;width:18%;background:var(--s1)">S</div>
-        <div class="pipe-seg" style="left:78%;width:20%;background:var(--accent-2)">G</div>
-      </div></div>
-      <div class="pipe-row"><div class="pipe-label">S2 Q1</div><div class="pipe-track">
-        <div class="pipe-seg" style="left:2%;width:18%;background:var(--s2)">S</div>
-        <div class="pipe-seg" style="left:20%;width:40%;background:var(--accent-2)">G</div>
-      </div></div>
-      <div class="pipe-row"><div class="pipe-label">S2 Q2</div><div class="pipe-track">
-        <div class="pipe-seg" style="left:22%;width:18%;background:var(--s2)">S</div>
-        <div class="pipe-seg" style="left:60%;width:28%;background:var(--accent-2)">G</div>
-      </div></div>
-      <p class="metric-sub">Illustration of overlap, not a measured trace. Measured traces are on Workload Analysis.</p>`;
-    if (!state.mermaidReady && window.mermaid) {
-      mermaid.initialize({
-        startOnLoad: false,
-        theme: "dark",
-        securityLevel: "loose",
-        themeVariables: {
-          primaryColor: "#162033",
-          primaryTextColor: "#e8eef8",
-          lineColor: "#7c9cff",
-          secondaryColor: "#111827",
-          tertiaryColor: "#0b1220",
-        },
-      });
-      mermaid.run();
-      state.mermaidReady = true;
+ /* ---------- Architecture ---------- */
+ async function renderArchitecture() {
+  $("pipe-demo").innerHTML = `
+    <div class="pipe-row"><div class="pipe-label">S1 Q1</div><div class="pipe-track">
+      <div class="pipe-seg" style="left:2%;width:18%;background:var(--s1)">S</div>
+      <div class="pipe-seg" style="left:20%;width:40%;background:var(--accent-2)">G</div>
+    </div></div>
+    <div class="pipe-row"><div class="pipe-label">S1 Q2</div><div class="pipe-track">
+      <div class="pipe-seg" style="left:60%;width:18%;background:var(--s1)">S</div>
+      <div class="pipe-seg" style="left:78%;width:20%;background:var(--accent-2)">G</div>
+    </div></div>
+    <div class="pipe-row"><div class="pipe-label">S2 Q1</div><div class="pipe-track">
+      <div class="pipe-seg" style="left:2%;width:18%;background:var(--s2)">S</div>
+      <div class="pipe-seg" style="left:20%;width:40%;background:var(--accent-2)">G</div>
+    </div></div>
+    <div class="pipe-row"><div class="pipe-label">S2 Q2</div><div class="pipe-track">
+      <div class="pipe-seg" style="left:22%;width:18%;background:var(--s2)">S</div>
+      <div class="pipe-seg" style="left:60%;width:28%;background:var(--accent-2)">G</div>
+    </div></div>
+    <p class="metric-sub">Illustration of overlap, not a measured trace. Measured traces are on Workload Analysis.</p>`;
+
+  if (!window.mermaid) return;
+
+  const archSection = $("architecture") || document.querySelector("#architecture");
+  const nodes = Array.from(document.querySelectorAll("#architecture .mermaid"));
+  if (!nodes.length) return;
+
+  // Wait one frame if the tab/section just became visible so SVG bounding boxes aren't 0
+  if (archSection && archSection.offsetParent === null) return;
+
+  if (!state.mermaidReady) {
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "dark",
+      securityLevel: "loose",
+      themeVariables: {
+        primaryColor: "#162033",
+        primaryTextColor: "#e8eef8",
+        lineColor: "#7c9cff",
+        secondaryColor: "#111827",
+        tertiaryColor: "#0b1220",
+      },
+    });
+    state.mermaidReady = true;
+  }
+
+  // Reset any previously failed/processed nodes before re-running
+  for (const el of nodes) {
+    if (!el.dataset.mermaidSource) {
+      el.dataset.mermaidSource = el.textContent.trim();
+    }
+    if (!el.querySelector("svg")) {
+      el.removeAttribute("data-processed");
+      el.textContent = el.dataset.mermaidSource;
     }
   }
+
+  const pending = nodes.filter((el) => !el.querySelector("svg"));
+  if (pending.length) {
+    try {
+      await mermaid.run({ nodes: pending });
+    } catch (err) {
+      console.error("Mermaid render failed:", err);
+    }
+  }
+}
 
   /* ---------- Configurations ---------- */
   function renderConfigurations() {

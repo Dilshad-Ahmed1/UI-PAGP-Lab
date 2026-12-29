@@ -164,8 +164,17 @@ table.data tr.selected td { background: rgba(124, 156, 255, 0.12); }
 .mermaid-box {
   background: #0b1220; border: 1px solid var(--border); border-radius: 12px;
   padding: 12px; overflow: auto;
+  width: 100%;
+  overflow-x: auto;
 }
 .mermaid-box .mermaid { background: transparent; }
+
+.mermaid-box .mermaid svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
 
 .timeline {
   display: grid; gap: 8px; font-size: 13px;
