@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PipeRAG — Distributed RAG Performance Research</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div>
+          <h1>PipeRAG</h1>
+          <p>Distributed RAG performance lab</p>
+        </div>
+      </div>
+      <nav id="nav">
+        <button class="nav-btn active" data-section="overview"><i data-lucide="layout-dashboard"></i> Overview</button>
+        <button class="nav-btn" data-section="architecture"><i data-lucide="network"></i> System Architecture</button>
+        <button class="nav-btn" data-section="configurations"><i data-lucide="layers"></i> Experiment Configurations</button>
+        <button class="nav-btn" data-section="benchmarking"><i data-lucide="bar-chart-3"></i> Performance Benchmarking</button>
+        <button class="nav-btn" data-section="workloads"><i data-lucide="activity"></i> Workload Analysis</button>
+        <button class="nav-btn" data-section="speculative"><i data-lucide="zap"></i> Speculative Generation</button>
+        <button class="nav-btn" data-section="explorer"><i data-lucide="table"></i> Results Explorer</button>
+        <button class="nav-btn" data-section="playground"><i data-lucide="message-square"></i> RAG Playground</button>
+        <button class="nav-btn" data-section="methodology"><i data-lucide="book-open"></i> Methodology</button>
+      </nav>
+      <div class="sidebar-foot">
+        Dashboard is offline-capable. Live inference needs a Kaggle GPU API via ngrok.
+        <div style="margin-top:8px"><span class="status-dot off" id="side-dot"></span> <span id="side-api">API disconnected</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="overview" class="section active">
+        <div class="page-head">
+          <p class="kicker">Research overview</p>
+          <h2>PipeRAG</h2>
+          <p class="lede">Performance optimization of distributed retrieval-augmented generation through across-query pipelining and speculative early generation. All headline numbers below are taken from the 32-run <span class="mono">results_all</span> matrix (200 TriviaQA queries per cell).</p>
+        </div>
+        <div class="grid grid-4" id="overview-kpis"></div>
+        <div class="grid grid-2" style="margin-top:16px">
+          <article class="card">
+            <h3>Research objectives</h3>
+            <ul>
+              <li>Measure whether CPU retrieval can overlap GPU generation across consecutive queries.</li>
+              <li>Quantify the effect of a second generator GPU on throughput and tail latency.</li>
+              <li>Test Trick A: start decoding from a cheap IVF guess while the final search finishes.</li>
+              <li>Stress four arrival processes and two search loads (light vs heavy).</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h3>System snapshot</h3>
+            <p>Corpus: TriviaQA streaming <span class="mono">rc</span> split, 64-word chunks (12-word overlap), target 300 000 passages. Embeddings: <span class="mono">all-MiniLM-L6-v2</span> (384-d, cosine via inner product). Index: FAISS IVF-Flat, <span class="mono">nlist=2048</span>. Generator: <span class="mono">Qwen2.5-1.5B-Instruct</span>, greedy, 16 new tokens in the benchmark. Retrieval is CPU; generation is GPU; coordination is MPI.</p>
+          </article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Configuration comparison (from files, not assumed labels)</h3>
+          <p>Verified against <span class="mono">kaggle.ipynb</span> <span class="mono">step4_run_setup.py</span> and each JSON <span class="mono">mode</span> field.</p>
+          <div id="overview-setups"></div>
+        </article>
+        <article class="card" style="margin-top:16px">
+          <h3>Observations computed from the matrix</h3>
+          <div id="overview-findings"></div>
+          <p class="note" style="margin-top:12px">Original <span class="mono">plots1</span> PNGs were not present in the downloaded outputs. Charts in later sections are redrawn from the JSON timestamps using the notebook’s own breakdown formula.</p>
+        </article>
+      </section>
+
+      <section id="architecture" class="section">
+        <div class="page-head">
+          <p class="kicker">System architecture</p>
+          <h2>Data path and MPI layout</h2>
+          <p class="lede">Query processing, embedding, IVF search, context packing, and generation. Pipelining overlaps retrieval of one query with generation of another. The playground API does not use MPI; comparison mode still runs each setup’s in-process path on one GPU.</p>
+        </div>
+        <article class="card">
+          <h3>End-to-end request path</h3>
+          <div class="mermaid-box"><pre class="mermaid">
+flowchart LR
+  Q[User query] --> P[Arrival / coordinator]
+  P --> E[CPU MiniLM encode]
+  E --> F[FAISS IVF search]
+  F --> C[Prompt: numbered chunks]
+  C --> G[GPU Qwen generate]
+  G --> R[Response + timestamps]
+          </pre></div>
+        </article>
+        <div class="grid grid-2" style="margin-top:16px">
+          <article class="card">
+            <h3>S1 serial vs S2 overlap</h3>
+            <div class="timeline" id="pipe-demo"></div>
+            <p>S1 blocks on generation before the next search. S2 searches ahead into a ready queue while the GPU is busy.</p>
+          </article>
+          <article class="card">
+            <h3>MPI process isolation</h3>
+            <div class="mermaid-box"><pre class="mermaid">
+flowchart TB
+  subgraph s12 [S1 and S2 — mpirun -n 2]
+    r0[Rank 0 CPU: CUDA_VISIBLE_DEVICES empty]
+    r1[Rank 1 GPU 0]
+    r0 -->|TAG_WORK prompt| r1
+    r1 -->|TAG_RESULT timings| r0
+  end
+  subgraph s34 [S3 and S4 — mpirun -n 3]
+    c0[Rank 0 CPU search + schedule]
+    g1[Rank 1 GPU 0]
+    g2[Rank 2 GPU 1]
+    c0 --> g1
+    c0 --> g2
+  end
+            </pre></div>
+          </article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Bottlenecks</h3>
+          <p>Profiled standalone search grows with <span class="mono">nprobe</span> (see Methodology). Generation of 16 tokens is typically several hundred milliseconds. When arrivals are faster than service, wait-before-search (S1) or wait-for-GPU (S2) dominates e2e. Heavy search repeats encode+search <span class="mono">queries_per_retrieval=6</span> as an explicit load knob.</p>
+        </article>
+      </section>
+
+      <section id="configurations" class="section">
+        <div class="page-head">
+          <p class="kicker">Experiment configurations</p>
+          <h2>S1–S4 as implemented</h2>
+          <p class="lede">Labels match <span class="mono">step4_run_setup.py</span>. Metrics in each card are the mean across the four workloads for the selected search condition — shown only as an orientation; the benchmarking page never mixes cells.</p>
+        </div>
+        <div class="filters">
+          <label class="field">Search condition
+            <select id="cfg-regime">
+              <option value="heavy_search">Heavy search (nprobe=1024, qpr=6)</option>
+              <option value="light_search">Light search (nprobe=64, qpr=1)</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid grid-2" id="cfg-cards"></div>
+      </section>
+
+      <section id="benchmarking" class="section">
+        <div class="page-head">
+          <p class="kicker">Performance benchmarking</p>
+          <h2>Interactive 32-run matrix</h2>
+          <p class="lede">Filters select cells; they do not average incompatible conditions. Times are seconds as stored in JSON. Throughput is questions per minute. Empty speculative fields render as missing, not zero.</p>
+        </div>
+        <div class="filters">
+          <label class="field">Search
+            <select id="bm-regime">
+              <option value="heavy_search">Heavy</option>
+              <option value="light_search">Light</option>
+              <option value="both">Both (grouped, not averaged)</option>
+            </select>
+          </label>
+          <label class="field">Workload
+            <select id="bm-work">
+              <option value="all">All</option>
+              <option value="slow">Slow</option>
+              <option value="medium">Medium</option>
+              <option value="fast">Fast</option>
+              <option value="bursty">Bursty</option>
+            </select>
+          </label>
+          <label class="field">Setups
+            <select id="bm-setup">
+              <option value="all">S1–S4</option>
+              <option value="s1">S1</option>
+              <option value="s2">S2</option>
+              <option value="s3">S3</option>
+              <option value="s4">S4</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid grid-2">
+          <article class="card"><h3>Throughput (qpm)</h3><div class="chart-wrap"><canvas id="chart-qpm"></canvas></div></article>
+          <article class="card"><h3>Mean and P95 end-to-end (s)</h3><div class="chart-wrap"><canvas id="chart-e2e"></canvas></div></article>
+          <article class="card"><h3>Search, GPU wait, TTFT, generation (s)</h3><div class="chart-wrap"><canvas id="chart-parts"></canvas></div></article>
+          <article class="card"><h3>E2E latency breakdown (notebook formula)</h3><div class="chart-wrap"><canvas id="chart-stack"></canvas></div></article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Run table</h3>
+          <div style="overflow:auto"><table class="data" id="bm-table"></table></div>
+        </article>
+      </section>
+
+      <section id="workloads" class="section">
+        <div class="page-head">
+          <p class="kicker">Workload analysis</p>
+          <h2>Arrival processes</h2>
+          <p class="lede">Slow 2.0 s, medium 0.6 s, fast 0.2 s, bursty Poisson phases. Trajectories and in-flight backlog are rebuilt from per-query timestamps.</p>
+        </div>
+        <div class="filters">
+          <label class="field">Search
+            <select id="wl-regime">
+              <option value="heavy_search">Heavy</option>
+              <option value="light_search">Light</option>
+            </select>
+          </label>
+          <label class="field">Workload
+            <select id="wl-work">
+              <option value="slow">Slow</option>
+              <option value="medium" selected>Medium</option>
+              <option value="fast">Fast</option>
+              <option value="bursty">Bursty</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid grid-4" id="wl-kpis"></div>
+        <div class="grid grid-2" style="margin-top:16px">
+          <article class="card"><h3>Per-query end-to-end latency</h3><div class="chart-wrap"><canvas id="chart-traj"></canvas></div></article>
+          <article class="card"><h3>Latency CDF</h3><div class="chart-wrap"><canvas id="chart-cdf"></canvas></div></article>
+          <article class="card"><h3>In-flight backlog (arrived, not finished)</h3><div class="chart-wrap"><canvas id="chart-backlog"></canvas></div></article>
+          <article class="card"><h3>Queue wait vs search vs generation</h3><div class="chart-wrap"><canvas id="chart-wl-parts"></canvas></div></article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Arrival schedule</h3>
+          <div class="chart-wrap" style="height:180px"><canvas id="chart-arrivals"></canvas></div>
+          <p id="wl-desc" class="metric-sub"></p>
+        </article>
+      </section>
+
+      <section id="speculative" class="section">
+        <div class="page-head">
+          <p class="kicker">Trick A</p>
+          <h2>Speculative early generation</h2>
+          <p class="lede">When a GPU is free at arrival, S4 runs a 4-cluster guess search and starts decoding immediately. A hit is defined as identical retrieved chunk ids (same order) as the final search. Misses discard tokens and restart. Guessing is skipped if every generator is busy.</p>
+        </div>
+        <div class="grid grid-3" id="spec-kpis"></div>
+        <div class="grid grid-2" style="margin-top:16px">
+          <article class="card"><h3>Hit rate and guess fraction</h3><div class="chart-wrap"><canvas id="chart-hit"></canvas></div></article>
+          <article class="card"><h3>Wasted tokens</h3><div class="chart-wrap"><canvas id="chart-waste"></canvas></div></article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Trade-off</h3>
+          <p>Successful guesses hide final-search time behind decoding (<span class="mono">mean_hidden_search_s</span>). Misses add <span class="mono">wasted_tokens</span> and extra <span class="mono">gen_time</span>. On slow arrivals almost every query is guessed (generators idle); on fast/heavy arrivals guess fraction collapses because GPUs are occupied — those cells still report wasted tokens only for the queries that were guessed.</p>
+          <div style="overflow:auto;margin-top:12px"><table class="data" id="spec-table"></table></div>
+        </article>
+      </section>
+
+      <section id="explorer" class="section">
+        <div class="page-head">
+          <p class="kicker">Results explorer</p>
+          <h2>Raw-derived records</h2>
+          <p class="lede">Search and sort compact summaries. Inspect one cell’s metadata. Export the filtered table to CSV. Per-query answers are omitted from the browser payload; timestamps remain.</p>
+        </div>
+        <div class="filters">
+          <label class="field">Search text
+            <input type="text" id="ex-q" placeholder="filename, mode, workload…" />
+          </label>
+          <label class="field">Source
+            <select id="ex-src">
+              <option value="results_all">Primary 32-run matrix</option>
+              <option value="supplementary">Supplementary tests</option>
+            </select>
+          </label>
+          <label class="field">Setup
+            <select id="ex-setup"><option value="all">All</option><option value="s1">S1</option><option value="s2">S2</option><option value="s3">S3</option><option value="s4">S4</option></select>
+          </label>
+          <label class="field">Workload
+            <select id="ex-work"><option value="all">All</option><option value="slow">Slow</option><option value="medium">Medium</option><option value="fast">Fast</option><option value="bursty">Bursty</option></select>
+          </label>
+          <label class="field">Search condition
+            <select id="ex-reg"><option value="all">All</option><option value="light_search">Light</option><option value="heavy_search">Heavy</option></select>
+          </label>
+          <button class="ghost" id="ex-export" type="button">Export CSV</button>
+        </div>
+        <article class="card">
+          <div style="overflow:auto"><table class="data" id="ex-table"></table></div>
+        </article>
+        <article class="card" style="margin-top:16px">
+          <h3>Selected record</h3>
+          <pre class="json" id="ex-json">Select a row.</pre>
+        </article>
+      </section>
+
+      <section id="playground" class="section">
+        <div class="page-head">
+          <p class="kicker">Live inference</p>
+          <h2>RAG playground</h2>
+          <p class="lede">Calls the Kaggle/ngrok API. <strong>Single setup</strong> runs one configuration. <strong>Comparison</strong> sends the same question through S1–S4 and shows this request’s answers, context, and latency. Figures are measured per request — they can change on a rerun, and this API is not the MPI benchmark.</p>
+        </div>
+        <article class="card">
+          <div class="filters">
+            <label class="field" style="flex:1;min-width:240px">API base URL
+              <input type="text" id="api-base" placeholder="https://xxxx.ngrok-free.app" />
+            </label>
+            <button class="primary" type="button" id="api-save">Save &amp; check</button>
+            <span class="badge" id="api-badge"><span class="status-dot off" id="api-dot"></span> <span id="api-status">Disconnected</span></span>
+          </div>
+          <p class="metric-sub" id="api-detail"></p>
+        </article>
+
+        <div class="pg-modes" role="tablist" aria-label="Playground mode">
+          <button type="button" class="pg-mode active" id="pg-mode-single" data-mode="single">Single setup</button>
+          <button type="button" class="pg-mode" id="pg-mode-compare" data-mode="compare">Comparison</button>
+        </div>
+
+        <article class="card" style="margin-top:12px">
+          <label class="field">Question
+            <textarea id="chat-q" placeholder="Ask a TriviaQA-style question…"></textarea>
+          </label>
+          <div class="filters">
+            <label class="field" id="pg-setup-field">Setup
+              <select id="chat-setup">
+                <option value="s1">S1 Baseline RAG</option>
+                <option value="s2">S2 Pipelined, 1 generator</option>
+                <option value="s3">S3 Pipelined, 2 generators</option>
+                <option value="s4">S4 Two generators + Trick A</option>
+              </select>
+            </label>
+            <label class="field">Search condition
+              <select id="chat-regime">
+                <option value="light_search">Light (nprobe=64, qpr=1)</option>
+                <option value="heavy_search">Heavy (nprobe=1024, qpr=6)</option>
+              </select>
+            </label>
+            <label class="field">top_k <input type="number" id="chat-k" value="5" min="1" max="20" /></label>
+            <label class="field">max_new_tokens <input type="number" id="chat-tokens" value="64" min="1" max="256" /></label>
+            <button class="primary" type="button" id="chat-send">Send</button>
+            <button class="primary" type="button" id="chat-run-all">Run all configurations</button>
+            <button class="ghost" type="button" id="chat-sample">Sample question</button>
+          </div>
+          <p class="note" id="pg-mode-hint">Single setup: one retrieve-then-generate (or Trick A for S4) on the live engine.</p>
+        </article>
+
+        <div id="pg-single" class="chat" style="margin-top:16px">
+          <article class="card">
+            <h3>Chat</h3>
+            <div class="messages" id="chat-log"></div>
+          </article>
+          <article class="card">
+            <h3>Configuration and execution</h3>
+            <div id="chat-meta" class="metric-sub">No request yet.</div>
+            <h3 style="margin-top:16px">Retrieved context</h3>
+            <div id="chat-ctx"></div>
+          </article>
+        </div>
+
+        <div id="pg-compare" hidden>
+          <div id="pg-fastest" class="pg-fastest" hidden></div>
+          <article class="card" style="margin-top:16px">
+            <h3>Latency this request (ms)</h3>
+            <p class="metric-sub">Retrieval, generation, and total wall time as returned by the API. Comparison runs S1→S4 in order on one GPU, so later setups may be warmer.</p>
+            <div class="chart-wrap"><canvas id="chart-pg-latency"></canvas></div>
+          </article>
+          <h3 style="margin-top:18px">Answers side by side</h3>
+          <div class="pg-compare-grid" id="pg-answers"></div>
+          <h3 style="margin-top:18px">Retrieved context</h3>
+          <div class="pg-compare-grid" id="pg-contexts"></div>
+          <article class="card" style="margin-top:16px">
+            <h3>Throughput-related (this request only)</h3>
+            <p class="metric-sub">Implied qpm is 60000 / total_time_ms. Across-query pipeline throughput from the 32-run matrix is on the Benchmarking page, not here.</p>
+            <div style="overflow:auto"><table class="data" id="pg-metrics"></table></div>
+          </article>
+          <article class="card" style="margin-top:16px">
+            <h3>Configuration and execution details</h3>
+            <pre class="json" id="pg-exec">Run all configurations to fill this panel.</pre>
+          </article>
+        </div>
+      </section>
+
+      <section id="methodology" class="section">
+        <div class="page-head">
+          <p class="kicker">Methodology</p>
+          <h2>Measurement and data provenance</h2>
+        </div>
+        <div class="grid grid-2">
+          <article class="card">
+            <h3>Clock and e2e</h3>
+            <p>JSON field <span class="mono">clock</span>: shared <span class="mono">time.time()</span>; finish stamped by the generator. End-to-end is <span class="mono">t_gen_end − t_arrive</span>. Throughput uses wall time from origin to last finish, in questions per minute.</p>
+          </article>
+          <article class="card">
+            <h3>Search conditions</h3>
+            <p>Light: nprobe 64, queries_per_retrieval 1. Heavy: nprobe 1024, queries_per_retrieval 6. The extra retrieval repeats are a load knob from the notebook, not extra unique documents.</p>
+          </article>
+          <article class="card">
+            <h3>Profiler vs benchmark</h3>
+            <div id="profile-table"></div>
+            <p>Profiler generation used <span class="mono">max_new_tokens=64</span>. Benchmarks used 16. Do not compare those generation times as the same experiment.</p>
+          </article>
+          <article class="card">
+            <h3>Provenance</h3>
+            <p id="provenance"></p>
+          </article>
+        </div>
+        <article class="card" style="margin-top:16px">
+          <h3>Generation settings (benchmark vs playground)</h3>
+          <p>Benchmarks: greedy decode, <span class="mono">max_new_tokens=16</span>, <span class="mono">do_sample=False</span>, pad = EOS. Playground default is 64 new tokens (same as the profiler). S1–S3 are retrieve-then-generate on one GPU; S4 runs Trick A in-process. Not MPI. Qwen2.5-Instruct may still apply its packaged <span class="mono">repetition_penalty=1.05</span> when <span class="mono">generate()</span> is called without overriding it — that is how setups 1–3 were written.</p>
+        </article>
+      </section>
+    </main>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.469.0"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

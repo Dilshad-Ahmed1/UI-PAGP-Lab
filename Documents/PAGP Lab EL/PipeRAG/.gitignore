@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+*.log
+
+# Models, indexes, credentials
+*.faiss
+*.pkl
+*.pt
+*.safetensors
+*.bin
+ngrok.yml
+*ngrok*
+
+# Large original artifacts (keep JSON summaries in repo via frontend/data)
+../kaggle_outputs/rag_data/chunks.pkl
+../kaggle_outputs/rag_data/index.faiss
+
+# Local overrides
+frontend/config.local.js
